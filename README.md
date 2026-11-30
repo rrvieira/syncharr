@@ -1,136 +1,152 @@
-# syncharr
+# Syncharr
 
-Syncharr is a tool distributed in a docker image that provides a HTTP Server to receive subtitles synchronization requests for a given video file.
+Syncharr syncs subtitles with their video, as [Bazarr](https://github.com/morpheus65535/bazarr) asks after downloading them, using [ffsubsync](https://github.com/smacke/ffsubsync). It syncs one at a time, in the order asked, tells you on [Telegram](https://telegram.org/) how each sync went, and shows them all on its web page.
 
-The requests are dispatched in a "first come, first served basis" to an external subtitles synchronization tool. The result of each synchronization request can then be shared via a notification client.
+## How it works
 
-Currently the following external synch tools are supported:
-- [sc0ty/subsync](https://github.com/sc0ty/subsync)
-- [smacke/ffsubsync](https://github.com/smacke/ffsubsync)
+1. Bazarr downloads subtitles, then runs its post-processing command, which asks syncharr to sync them with their video.
+2. Syncharr queues the request, and syncs one subtitle file at a time with ffsubsync: against a text subtitle stream of the video when it has one, which gives the most exact timing, or else against the speech in its audio.
+3. When ffsubsync finds a timing it can vouch for, the synced subtitles replace the downloaded ones. When it can't, or the subtitles were in sync already, they are left as they are.
+4. Telegram is told how it went:
 
-And for the delivery of notifications:
-- [Telegram](https://telegram.org/)
+   > ✅ **Synced** · pt-BR HI<br>
+   > Night Shift (2026)<br>
+   > 3.16 s earlier · against the video's subtitles · in 38 s
 
-## Goal
+5. The web page lists every sync, newest first: how each went, the one running and how far it got, and what ffsubsync logged. A sync can be canceled, or run again.
 
-syncharr was implemented with the idea of being integrated and used together with [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr). Bazarr already provides an embedded automatic synchronization tool but has some limitations. 
+Also:
 
-Some highlights of synchar:
-- Being able to select which tool to be used or to have fallback synch tools when one of them fails;
-- Send a notification with the synch result;
-- Guarantee that each synch request is perfomed one at a time;
-- Detailed logs.
+- **Nothing is overwritten blindly.** ffsubsync exits as if all went well when it can't read the subtitles, or finds no speech to sync against, and writes useless subtitles then. Syncharr reads what it reports, and only replaces subtitles with a result it can trust. The result is written next to them first, and replaces them in a single rename, keeping their permissions; if Bazarr replaced them meanwhile, they are left alone.
+- **One sync at a time.** Syncing reads the whole audio of a video, which can take half an hour for a long 4K movie on a NAS: syncs never compete with each other, and a container of their own can be given a lower CPU priority than Bazarr.
+- **Restarts lose nothing.** The queue is kept in a database: a sync cut short by a restart runs again on the next start, and Bazarr's requests during a restart are retried by its command.
+- **Small and locked down.** A single Go binary, web page and SQLite database included, next to ffsubsync and ffmpeg, in an Alpine image that runs as non-root, on a read-only file system, and checks its own health.
 
-Also, syncharr was implemented in a standalone docker image instead of bundling bazarr:
-- to allow to receive bazarr container updates as soon as they are available;
-- to easily integrate it in other environments/other tools;
-- to be able to specify a docker cpu throttle just for syncharr container - as subtitle synchronization can be a heavy task at times.
+> [!IMPORTANT]
+> The web page has no authentication: it is meant for your local network. To reach it away from home, connect through a VPN rather than exposing it to the internet.
 
-**Notice**: syncharr is hosted by the Python WSGI HTTP Server: [Gunicorn](https://gunicorn.org/). It is not behind any HTTP proxy server, so its use outside of a local network of your trust is not advised.
+## Getting started
 
-## Synch Result Notification - Demo
+### What you need
 
-### Telegram
+- Bazarr 1.6.2 or later, and its media mounted in syncharr's container **at the same paths** as in Bazarr's, since Bazarr passes their paths.
+- Optionally, a Telegram bot: [@BotFather](https://t.me/BotFather) creates it and gives you its token.
 
-<p float="left">
-  <img width=310 src="https://i.imgur.com/nfKPPOU.png">
-  <img width=310 src="https://i.imgur.com/OVN9D5w.png">
-</p>
+### Docker Compose
 
-# Usage
-
-Here are some example snippets to show how one can get started creating a container.
-
-## Starting the container
-
-### docker-compose
-
-`docker-compose.yml`
 ```yaml
-version: "2.4"
-
 services:
   syncharr:
-    container_name: syncharr
     image: rrvieir4/syncharr:latest
-    restart: always
-    networks:
-      - servarr
+    container_name: syncharr
+    restart: unless-stopped
+    user: "1000:1000"
     ports:
       - "6766:6766"
     environment:
-      - PUID=1000
-      - PGID=1000
       - TZ=Europe/Lisbon
-      - SYNC_TOOLS=["sc0ty/subsync", "smacke/ffsubsync"]
-      - SYNC_WINDOW_SIZE_SETTING=120
-      - SYNC_VERBOSE_SETTING=2
-      - TELEGRAM_USER_TOKEN=<your telegram user token>
-      - TELEGRAM_CHAT_ID=<your telegram chat id>
     volumes:
-      - /your/path/to/syncharr/data:/syncharr-data
-      - /your/path/to/your/media:/media
+      - ./syncharr:/data
+      - /path/to/media:/media
+    read_only: true
+    # ffsubsync extracts the subtitles of videos into temporary files.
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 ```
 
-Launch:
-```console
-docker-compose --file docker-compose.yml up -d --remove-orphans
-```
+Put it on the same Docker network as Bazarr, so that Bazarr reaches it as `http://syncharr:6766`. The `user` must be able to write to `./syncharr`, which holds the database, and to the media folders, where the synced subtitles are written: as a rule, the same user as Bazarr's.
 
-### docker cli
+### Docker CLI
 
 ```console
-docker run -d \
-  --name=syncharr \
-  -e PUID=1000 \
-  -e PGID=1000 \
-  -e TZ=Europe/Lisbon \
-  -e SYNC_TOOLS='["sc0ty/subsync", "smacke/ffsubsync"]' \
-  -e SYNC_WINDOW_SIZE_SETTING=120 \
-  -e SYNC_VERBOSE_SETTING=2 \
-  -e TELEGRAM_USER_TOKEN=<your telegram user token> \
-  -e TELEGRAM_CHAT_ID=<your telegram chat id> \
-  -p 6766:6766 \
-  -v /your/path/to/syncharr/data:/syncharr-data \
-  -v /your/path/to/your/media:/media \
-  --restart unless-stopped \
+docker run -d --name syncharr --user 1000:1000 -p 6766:6766 -e TZ=Europe/Lisbon \
+  -v ./syncharr:/data -v /path/to/media:/media \
+  --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges:true \
   rrvieir4/syncharr:latest
 ```
 
-### Parameters
+### Bazarr
 
-| Name                     | Is Optional? | Default                                 | Description                                                                                                                                                                                                                                                                                        |
-|--------------------------|--------------|-----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| SYNC_TOOLS               | Yes          | `["sc0ty/subsync", "smacke/ffsubsync"]` | Ordered list with the IDs of the external tools that will be used to try to synchronize subtitles. Current supported tools -> name: [sc0ty/subsync](https://github.com/sc0ty/subsync), id: `sc0ty/subsync`; name: [smacke/ffsubsync](https://github.com/smacke/ffsubsync), id: `smacke/ffsubsync`. |
-| SYNC_WINDOW_SIZE_SETTING | Yes          | `120`                                   | Max subtitle synch correction (in seconds)                                                                                                                                                                                                                                                         |
-| SYNC_VERBOSE_SETTING     | Yes          | `2`                                     | Verbosity level (0 - 3), higher number means more data will be printed                                                                                                                                                                                                                             |
-| TELEGRAM_USER_TOKEN      | Yes          |                                         | Your telegram user token. If none, no notification is sent                                                                                                                                                                                                                                         |
-| TELEGRAM_CHAT_ID         | Yes          |                                         | Your telegram chat id. If none, no notification is sent                                                                                                                                                                                                                                            |
+In Bazarr, go to **Settings › Subtitles › Custom Post-Processing**, turn it on, and set its command to:
 
-## REST API
-
-#### Add a new sync request to the queue
-
-- **GET** `/sync-request?sub=/path/sub.srt&media=/path/video.mkv&synchedSub=/path/sub-synched.srt`
-  - `sub`: path to the subtitles that will be synchronized
-  - `media`: path to the video file that will be used as reference to synchronize the subtitles
-  - `synchedSub`: path to write the synchronized subtitles file.. if has the same path as the `sub`, the latter file is overriden.
-  
-#### See the log file
-
-- **GET** `/sync-request/log`
-
-## Bazarr integration
-
-In Bazarr, go to the menu:
-
-Settings > Subtitles
-
-and make sure that the 'Custom Post-Processing' option is checked. 
-
-Then add as 'command':
-```console
-curl -G -v "http://<your syncharr address>:6766/sync-request" --data-urlencode sub={{subtitles}} --data-urlencode media={{episode}} --data-urlencode synchedSub={{subtitles}}
+```sh
+sh -c 'curl -sS --fail-with-body --max-time 60 --retry 5 --retry-connrefused --data-urlencode "subtitles=$1" --data-urlencode "video=$2" http://syncharr:6766/api/syncs' sh {{subtitles}} {{episode}}
 ```
 
-Make sure to replace `<your syncharr address>` by the actual syncharr address.
+Syncharr's settings page shows it too, with a copy button. Since 1.6.2, Bazarr runs the command without a shell, and only replaces the placeholders that are arguments of their own: `sh` takes them as `$1` and `$2`, and curl sends them. `{{episode}}` is the video, for movies too.
+
+Bazarr's log shows syncharr's reply for each download. When syncharr refuses a request, because a path isn't one it can see, say, Bazarr's log only has curl's error: syncharr's own log tells why.
+
+### Settings
+
+The settings page sets:
+
+- **Telegram:** the bot token, the chat, and optionally a topic of it, where the reports go, and whether to only tell about the syncs that fail. **Send a test message** checks them. Without a token and a chat, nothing is told.
+- **The address of the page**, which the reports link to.
+- **How far subtitles may be shifted**, either way: 60 seconds by default, as ffsubsync's.
+
+They are kept in the database. Only how the container runs is set with environment variables:
+
+| Variable        | Default        | What                                                                     |
+| --------------- | -------------- | ------------------------------------------------------------------------ |
+| `TZ`            | UTC            | The time zone of the times in the log.                                   |
+| `DATABASE_PATH` | `syncharr.db`  | The SQLite database. The image sets `/data/syncharr.db`.                 |
+| `LOG_LEVEL`     | `info`         | `debug`, `info`, `warn` or `error`.                                      |
+
+## API
+
+Bazarr only needs `POST /api/syncs`. The web page uses the rest.
+
+- `POST /api/syncs` queues a sync of the subtitles at `subtitles` with the video at `video`, sent as a form (as `curl --data-urlencode` does) or as JSON. It answers `201` with the sync, or `200` with the one queued already for the same subtitles, or `422` with what is wrong with the paths.
+- `GET /api/syncs` lists the syncs, newest first, 50 at a time: `?before=<id>` gives the next ones, `?status=failed` only those failed, and `?q=` those whose paths contain a text.
+- `GET /api/syncs/{id}` gives a sync with what ffsubsync logged. `POST /api/syncs/{id}/cancel` cancels it, and stops it if it runs. `POST /api/syncs/{id}/retry` runs a finished one again.
+- `GET /api/status` tells which sync runs and how far it got, how many are queued, and the version of ffsubsync.
+
+## Upgrading from 1.x
+
+Syncharr 2 is a rewrite in Go. The Python version stays on the [`v1`](https://github.com/rrvieira/syncharr/tree/v1) branch, tagged [`v1.0`](https://github.com/rrvieira/syncharr/tree/v1.0), and its image is `rrvieir4/syncharr:1.0`.
+
+- **Bazarr's command changes**, to the one above. Bazarr 1.6.2 broke the old one, which put the placeholders inside arguments: it has sent them unreplaced since, so nothing was synced. Syncharr 2 answers the old API, `GET /sync-request`, with `410 Gone`, and logs that the command needs updating.
+- **Only ffsubsync syncs.** sc0ty/subsync has been archived since 2024. `SYNC_TOOLS`, and `SYNC_VERBOSE_SETTING`, which only subsync used, are ignored, with a warning in the log.
+- **Settings on the web page.** On the first start, `TELEGRAM_USER_TOKEN`, `TELEGRAM_CHAT_ID` and `SYNC_WINDOW_SIZE_SETTING` are imported as the settings. From then on, they are ignored, with a warning in the log until they are removed.
+- **The data moves to `/data`**, from `/syncharr-data`. The queue of 1.x and its log are not imported, and their files can be deleted.
+- **`PUID`/`PGID` are replaced by Docker's `user`**, which must be able to write to `/data` and to the media folders. 1.x ran as root.
+- **A read-only container needs a tmpfs at `/tmp`**, or ffsubsync can't read the subtitles of videos and syncs against their audio, less exactly. Syncharr warns about it in its log and on its page.
+
+## Development
+
+It needs Go and Node, and ffsubsync and ffmpeg in the PATH to sync (`pipx install ffsubsync`, `brew install ffmpeg`). `make` lists the tasks:
+
+```console
+make run                                       # build and run at http://localhost:6766, configured by .env (see .env.example)
+make dev                                       # the same, with a live-reloading UI at http://localhost:5173
+make check                                     # the Go tests, go vet, gofmt, golangci-lint, and the UI's type check and lint
+make image                                     # the Docker image, into the local Docker
+make lock                                      # pin ffsubsync and its dependencies, from requirements.in into requirements.txt
+go test -v -run TestEndToEnd ./cmd/syncharr    # the whole app, with a fake ffsubsync and Telegram
+```
+
+The tests never run the real ffsubsync: a fake one, the test binary run again, plays what the real one wrote in each case recorded in `internal/ffsubsync/testdata`.
+
+### Layout
+
+| Path                  | Role                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| `cmd/syncharr`        | Entry point: wires everything, again whenever the settings change, and runs until stopped |
+| `internal/job`        | What a sync is, what came of it, and how it is named for people                         |
+| `internal/queue`      | The queue that runs the syncs one at a time, and replaces the subtitles with the result |
+| `internal/ffsubsync`  | Runs ffsubsync, and reads what it reports to tell whether its result can be used         |
+| `internal/store`      | SQLite record of the syncs, their logs, and the settings                                |
+| `internal/telegram`   | The Telegram reports                                                                    |
+| `internal/server`     | The JSON API, and the web page itself                                                   |
+| `internal/settings`   | The settings of the web page: defaults, checks, and what they configure                 |
+| `internal/config`     | Configuration from environment variables, and the import of 1.x's                       |
+| `web`                 | The web page (React, TypeScript, Vite), embedded in the binary                          |
+
+## License
+
+[MIT](LICENSE)

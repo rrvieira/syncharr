@@ -1,0 +1,3 @@
+# The Python tools the image installs: `make lock` pins them, with their
+# dependencies, in requirements.txt.
+ffsubsync==0.5.1

@@ -1,6 +1,0 @@
-CREATE TABLE IF NOT EXISTS pending_synch_subs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  sub_path TEXT UNIQUE NOT NULL,
-  media_path TEXT NOT NULL,
-  synched_sub_path TEXT UNIQUE NOT NULL
-);
