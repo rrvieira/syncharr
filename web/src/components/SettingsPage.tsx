@@ -93,7 +93,7 @@ export function SettingsPage({ onSaved, onDirtyChange }: Props) {
   }
 
   /** The props of the text field of a Telegram setting. */
-  const field = (key: 'token' | 'chatId' | 'topicId' | 'pageUrl') => ({
+  const field = (key: 'token' | 'chatId' | 'topicId' | 'pageUrl' | 'summaryTime') => ({
     value: draft.telegram[key],
     problem: problems[`telegram.${key}`],
     onChange: (value: string) => setTelegram({ [key]: value }),
@@ -190,6 +190,15 @@ export function SettingsPage({ onSaved, onDirtyChange }: Props) {
             checked={draft.telegram.onlyFailures}
             onChange={(onlyFailures) => setTelegram({ onlyFailures })}
           />
+          <Checkbox
+            label="One silent summary a day"
+            hint="Instead of a message as each sync ends. None on a day with nothing to tell."
+            checked={draft.telegram.dailySummary}
+            onChange={(dailySummary) => setTelegram({ dailySummary })}
+          />
+          {draft.telegram.dailySummary && (
+            <TextField label="Time of the summary" type="time" className="short" {...field('summaryTime')} />
+          )}
           <TestMessage telegram={draft.telegram} onProblems={(p) => setProblems((cur) => ({ ...cur, ...p }))} />
         </div>
       </section>

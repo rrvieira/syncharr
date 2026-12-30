@@ -271,6 +271,34 @@ func TestOnlyFailuresAreTold(t *testing.T) {
 	}
 }
 
+func TestToldAsConfiguredWhenItEnds(t *testing.T) {
+	started, finish := make(chan struct{}), make(chan struct{})
+	f := newFixture(t, syncerFunc(func(context.Context, ffsubsync.Request, func(ffsubsync.Progress)) (job.Result, string, error) {
+		close(started)
+		<-finish
+		return job.Result{Scale: 1}, "", nil
+	}))
+	f.start()
+	sub, video := f.media(ffsubsynctest.Embedded)
+	id := f.add(sub, video).ID
+	<-started
+	// A summary will tell about it.
+	f.q.Configure(Config{MaxOffset: time.Minute})
+	close(finish)
+	f.wait(id)
+	// It is told, if at all, before the next one starts.
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if st, err := f.q.Status(context.Background()); err != nil {
+			t.Fatal(err)
+		} else if st.Running == nil {
+			break
+		}
+	}
+	if told := f.notifier.told(); len(told) != 0 {
+		t.Errorf("told %+v, want nothing", told)
+	}
+}
+
 func TestNotifierFailureIsNoJobFailure(t *testing.T) {
 	f := newFixture(t, nil)
 	f.notifier.err = errors.New("telegram is down")

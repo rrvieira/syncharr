@@ -9,7 +9,7 @@ interface FieldProps {
 }
 
 interface TextFieldProps extends FieldProps {
-  type?: 'text' | 'password' | 'url'
+  type?: 'text' | 'password' | 'url' | 'time'
   inputMode?: 'numeric' | 'decimal' | 'url'
   placeholder?: string
   autoComplete?: string

@@ -13,16 +13,18 @@ import (
 	"github.com/rrvieira/syncharr/internal/queue"
 	"github.com/rrvieira/syncharr/internal/settings"
 	"github.com/rrvieira/syncharr/internal/store"
+	"github.com/rrvieira/syncharr/internal/summary"
 	"github.com/rrvieira/syncharr/internal/telegram"
 )
 
-// live keeps the settings, and gives the queue what they configure whenever
-// they change.
+// live keeps the settings, and gives the queue and the daily summary what
+// they configure whenever they change.
 type live struct {
-	store  *store.Store
-	queue  *queue.Queue
-	http   *http.Client
-	logger *slog.Logger
+	store   *store.Store
+	queue   *queue.Queue
+	summary *summary.Summarizer
+	http    *http.Client
+	logger  *slog.Logger
 
 	// mu serializes the changes of the settings.
 	mu       sync.Mutex
@@ -63,19 +65,25 @@ func (l *live) load(ctx context.Context, getenv func(string) string) error {
 	return nil
 }
 
-// apply gives the queue what s configures, unless s cannot be used. l.mu
-// must be held.
+// apply gives the queue and the daily summary what s configures, unless s
+// cannot be used. l.mu must be held.
 func (l *live) apply(s settings.Settings) error {
 	cfg, err := s.Config()
 	if err != nil {
 		return err
 	}
 	qc := queue.Config{MaxOffset: cfg.MaxOffset}
+	var sc summary.Config
 	if t := cfg.Telegram; t != nil {
-		qc.Notifier = telegram.New(t.Token, t.ChatID, t.TopicID, t.PageURL, l.http)
-		qc.OnlyFailures = t.OnlyFailures
+		client := telegram.New(t.Token, t.ChatID, t.TopicID, t.PageURL, l.http)
+		if t.SummaryAt != "" {
+			sc = summary.Config{Sender: client, At: t.SummaryAt, OnlyFailures: t.OnlyFailures}
+		} else {
+			qc.Notifier, qc.OnlyFailures = client, t.OnlyFailures
+		}
 	}
 	l.queue.Configure(qc)
+	l.summary.Configure(sc)
 	return nil
 }
 

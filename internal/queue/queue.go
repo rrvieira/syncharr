@@ -72,7 +72,7 @@ type Notifier interface {
 
 // Config is what the settings set.
 type Config struct {
-	// Notifier tells how each job went, unless nil.
+	// Notifier tells how each job went as it ends, unless nil.
 	Notifier Notifier
 	// OnlyFailures limits that to the jobs that failed.
 	OnlyFailures bool
@@ -135,7 +135,9 @@ func New(st Store, syncer Syncer, logger *slog.Logger) *Queue {
 	}
 }
 
-// Configure sets the configuration of the jobs that start from now on.
+// Configure sets the configuration of the jobs that start from now on, and
+// how those that end are told, the one running included: either as it ends or
+// in a summary, but not in both.
 func (q *Queue) Configure(cfg Config) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -302,7 +304,7 @@ func (q *Queue) run(ctx context.Context, queued job.Job) error {
 		done:     make(chan struct{}),
 	}
 	q.mu.Lock()
-	cfg := q.config
+	maxOffset := q.config.MaxOffset
 	q.current = cur
 	q.mu.Unlock()
 	defer func() {
@@ -322,7 +324,7 @@ func (q *Queue) run(ctx context.Context, queued job.Job) error {
 	q.mu.Unlock()
 
 	q.logger.Info("syncing", "id", j.ID, "subtitles", j.Subtitles, "video", j.Video, "attempt", j.Attempts)
-	res, log, err := q.sync(runCtx, j, cfg.MaxOffset, func(p ffsubsync.Progress) {
+	res, log, err := q.sync(runCtx, j, maxOffset, func(p ffsubsync.Progress) {
 		q.mu.Lock()
 		cur.progress = p
 		q.mu.Unlock()
@@ -366,7 +368,7 @@ func (q *Queue) run(ctx context.Context, queued job.Job) error {
 	case job.Canceled:
 		q.logger.Info("sync canceled", "id", j.ID)
 	}
-	q.notify(after, cfg, j)
+	q.notify(after, j)
 	return nil
 }
 
@@ -447,8 +449,11 @@ func (q *Queue) describe(err error) string {
 	return strings.ToUpper(msg[:1]) + msg[1:]
 }
 
-// notify tells how j went, as cfg says.
-func (q *Queue) notify(ctx context.Context, cfg Config, j job.Job) {
+// notify tells how j went, as the configuration says.
+func (q *Queue) notify(ctx context.Context, j job.Job) {
+	q.mu.Lock()
+	cfg := q.config
+	q.mu.Unlock()
 	if cfg.Notifier == nil || j.Status == job.Canceled || (cfg.OnlyFailures && j.Status != job.Failed) {
 		return
 	}

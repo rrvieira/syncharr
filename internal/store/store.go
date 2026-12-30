@@ -1,5 +1,5 @@
-// Package store keeps the sync jobs, their results and logs, and the
-// settings, in SQLite.
+// Package store keeps the sync jobs, their results and logs, the settings,
+// and which jobs the daily summaries told about, in SQLite.
 package store
 
 import (
@@ -14,6 +14,7 @@ import (
 
 	"github.com/rrvieira/syncharr/internal/job"
 	"github.com/rrvieira/syncharr/internal/settings"
+	"github.com/rrvieira/syncharr/internal/summary"
 
 	_ "modernc.org/sqlite" // Registers the "sqlite" database/sql driver.
 )
@@ -49,6 +50,15 @@ var migrations = [][]string{
 	id         INTEGER PRIMARY KEY CHECK (id = 1),
 	value      TEXT NOT NULL,
 	updated_at TIMESTAMP NOT NULL
+)`,
+	},
+	{
+		// A single row: the summary.State.
+		`CREATE TABLE summary (
+	id       INTEGER PRIMARY KEY CHECK (id = 1),
+	at       TEXT NOT NULL,
+	since    TIMESTAMP NOT NULL,
+	last_job INTEGER NOT NULL
 )`,
 	},
 }
@@ -203,24 +213,49 @@ func (s *Store) Jobs(ctx context.Context, f Filter) ([]job.Job, bool, error) {
 	query += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, f.Limit+1)
 
+	jobs, err := s.list(ctx, query, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(jobs) > f.Limit
+	return jobs[:min(len(jobs), f.Limit)], more, nil
+}
+
+// list returns the jobs whose jobColumns query selects.
+func (s *Store) list(ctx context.Context, query string, args ...any) ([]job.Job, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, false, fmt.Errorf("store: listing jobs: %w", err)
+		return nil, fmt.Errorf("store: listing jobs: %w", err)
 	}
 	defer rows.Close()
 	jobs := []job.Job{}
 	for rows.Next() {
 		j, err := scanJob(rows)
 		if err != nil {
-			return nil, false, fmt.Errorf("store: listing jobs: %w", err)
+			return nil, fmt.Errorf("store: listing jobs: %w", err)
 		}
 		jobs = append(jobs, j)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, fmt.Errorf("store: listing jobs: %w", err)
+		return nil, fmt.Errorf("store: listing jobs: %w", err)
 	}
-	more := len(jobs) > f.Limit
-	return jobs[:min(len(jobs), f.Limit)], more, nil
+	return jobs, nil
+}
+
+// FinishedAfter returns the jobs done or failed whose ID is above id, by ID,
+// without their logs.
+func (s *Store) FinishedAfter(ctx context.Context, id int64) ([]job.Job, error) {
+	return s.list(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id > ? AND status IN (?, ?) ORDER BY id`, id, job.Done, job.Failed)
+}
+
+// LastFinished returns the ID of the last job done or failed, or 0 when none
+// is.
+func (s *Store) LastFinished(ctx context.Context) (int64, error) {
+	var id int64
+	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM jobs WHERE status IN (?, ?)`, job.Done, job.Failed).Scan(&id); err != nil {
+		return 0, fmt.Errorf("store: last finished job: %w", err)
+	}
+	return id, nil
 }
 
 // likeEscaper escapes the wildcards of LIKE patterns, with '\'.
@@ -360,6 +395,31 @@ ON CONFLICT (id) DO UPDATE SET value = excluded.value, updated_at = excluded.upd
 		string(b), s.now().UTC(),
 	); err != nil {
 		return fmt.Errorf("store: saving settings: %w", err)
+	}
+	return nil
+}
+
+// Summary returns what the daily summaries told, as saved last: zero when it
+// never was.
+func (s *Store) Summary(ctx context.Context) (summary.State, error) {
+	var st summary.State
+	err := s.db.QueryRowContext(ctx, `SELECT at, since, last_job FROM summary WHERE id = 1`).Scan(&st.At, &st.Since, &st.LastJob)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return summary.State{}, fmt.Errorf("store: loading the summary's state: %w", err)
+	}
+	// Saved in UTC, while the time of the summaries is a local one.
+	st.Since = st.Since.Local()
+	return st, nil
+}
+
+// SaveSummary saves st in place of the state saved before.
+func (s *Store) SaveSummary(ctx context.Context, st summary.State) error {
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO summary (id, at, since, last_job) VALUES (1, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET at = excluded.at, since = excluded.since, last_job = excluded.last_job`,
+		st.At, st.Since.UTC(), st.LastJob,
+	); err != nil {
+		return fmt.Errorf("store: saving the summary's state: %w", err)
 	}
 	return nil
 }

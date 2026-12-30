@@ -9,6 +9,7 @@ import (
 
 	"github.com/rrvieira/syncharr/internal/job"
 	"github.com/rrvieira/syncharr/internal/settings"
+	"github.com/rrvieira/syncharr/internal/summary"
 )
 
 func open(t *testing.T) *Store {
@@ -181,6 +182,52 @@ func TestJobs(t *testing.T) {
 		found, _, _ := s.Jobs(ctx, Filter{Limit: 10, Search: q})
 		if len(found) != 1 || found[0].ID != want {
 			t.Errorf("Jobs() searching %q = %v, want job %d", q, found, want)
+		}
+	}
+}
+
+func TestFinishedAfter(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if last, err := s.LastFinished(ctx); err != nil || last != 0 {
+		t.Errorf("LastFinished() without jobs = %d, %v", last, err)
+	}
+	var ids []int64
+	for i, status := range []job.Status{job.Done, job.Failed, job.Done, job.Canceled, job.Queued} {
+		name := string(rune('a' + i))
+		j := add(t, s, "/m/"+name+".srt", "/m/"+name+".mkv")
+		ids = append(ids, j.ID)
+		if status == job.Queued {
+			continue
+		}
+		j.Status, j.FinishedAt = status, j.CreatedAt
+		if err := s.FinishJob(ctx, j, "the log"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.FinishedAfter(ctx, ids[0])
+	if err != nil || len(got) != 2 || got[0].ID != ids[1] || got[1].ID != ids[2] {
+		t.Errorf("FinishedAfter(%d) = %+v, %v, want jobs %v", ids[0], got, err, ids[1:3])
+	}
+	if last, err := s.LastFinished(ctx); err != nil || last != ids[2] {
+		t.Errorf("LastFinished() = %d, %v, want %d", last, err, ids[2])
+	}
+}
+
+func TestSummary(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if st, err := s.Summary(ctx); err != nil || st.At != "" || !st.Since.IsZero() || st.LastJob != 0 {
+		t.Errorf("Summary() of a new database = %+v, %v", st, err)
+	}
+	want := summary.State{At: "09:00", Since: time.Date(2026, 12, 30, 9, 0, 0, 0, time.Local), LastJob: 7}
+	for range 2 {
+		want.LastJob++
+		if err := s.SaveSummary(ctx, want); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Summary(ctx); err != nil || got != want {
+			t.Errorf("Summary() = %+v, %v, want %+v", got, err, want)
 		}
 	}
 }

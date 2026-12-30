@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/rrvieira/syncharr/internal/ffsubsync/ffsubsynctest"
+	"github.com/rrvieira/syncharr/internal/store"
+	"github.com/rrvieira/syncharr/internal/summary"
 )
 
 func TestMain(m *testing.M) {
@@ -303,6 +305,84 @@ func TestEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(b.log.String(), "these variables are ignored") {
 		t.Error("no warning about the variables ignored")
+	}
+}
+
+func TestDailySummary(t *testing.T) {
+	root := t.TempDir()
+	env := legacyEnv(t)
+	a := start(t, env)
+	subs, video := media(t, root, "Before (2026)", ffsubsynctest.Embedded)
+	a.wait(a.bazarr(subs, video, http.StatusCreated)["id"].(float64))
+
+	var problem struct {
+		Problems map[string]string `json:"problems"`
+	}
+	a.call("PUT", "/api/settings", "application/json", `{"telegram":{"dailySummary":true,"summaryTime":""}}`, http.StatusUnprocessableEntity, &problem)
+	if problem.Problems["telegram.summaryTime"] == "" {
+		t.Errorf("problems = %v", problem.Problems)
+	}
+	// 12 hours from now, for the test not to run at that time.
+	at := time.Now().Add(12 * time.Hour).Format("15:04")
+	a.call("PUT", "/api/settings", "application/json", `{"telegram":{"dailySummary":true,"summaryTime":"`+at+`"}}`, http.StatusOK, nil)
+	summaryState := func(ready func(summary.State) bool) summary.State {
+		t.Helper()
+		db, err := store.Open(context.Background(), env["DATABASE_PATH"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			st, err := db.Summary(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ready(st) {
+				return st
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("summary state = %+v", st)
+			}
+		}
+	}
+	summaryState(func(st summary.State) bool { return st.At == at })
+
+	// The syncs are no longer told as they end.
+	for title, scenario := range map[string]string{"Night Shift (2026)": ffsubsynctest.Embedded, "Silent Film (1927)": ffsubsynctest.NoAudio} {
+		subs, video := media(t, root, title, scenario)
+		a.wait(a.bazarr(subs, video, http.StatusCreated)["id"].(float64))
+	}
+	a.stop()
+	if texts := a.telegram.texts(); len(texts) != 1 || !strings.Contains(texts[0], "Before (2026)") {
+		t.Errorf("Telegram messages:\n%s", strings.Join(texts, "\n---\n"))
+	}
+
+	// Its time passed while syncharr was stopped.
+	db, err := store.Open(context.Background(), env["DATABASE_PATH"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := db.Summary(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Since = st.Since.Add(-24 * time.Hour)
+	if err := db.SaveSummary(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := start(t, env)
+	summaryState(func(now summary.State) bool { return now.LastJob > st.LastJob })
+	b.stop()
+	texts := b.telegram.texts()
+	if len(texts) != 1 || !strings.HasPrefix(texts[0], "📝 <b>syncharr</b>: 1 synced, 1 failed\n\n❌ Silent Film (1927) · pt-BR · <i>ffsubsync failed:") ||
+		!strings.HasSuffix(texts[0], "</i>\n✅ Night Shift (2026) · pt-BR") {
+		t.Errorf("Telegram messages:\n%s", strings.Join(texts, "\n---\n"))
+	}
+	if len(b.telegram.sent) == 1 && b.telegram.sent[0]["disable_notification"] != true {
+		t.Error("the summary makes a sound")
 	}
 }
 

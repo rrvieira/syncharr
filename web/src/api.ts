@@ -71,6 +71,9 @@ export interface Settings {
     topicId: string
     pageUrl: string
     onlyFailures: boolean
+    /** Whether they are told once a day, at summaryTime, e.g. "09:00". */
+    dailySummary: boolean
+    summaryTime: string
   }
   maxOffsetSeconds: number
 }

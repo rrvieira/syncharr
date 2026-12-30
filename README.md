@@ -1,6 +1,6 @@
 # Syncharr
 
-Syncharr syncs subtitles with their video, as [Bazarr](https://github.com/morpheus65535/bazarr) asks after downloading them, using [ffsubsync](https://github.com/smacke/ffsubsync). It syncs one at a time, in the order asked, tells you on [Telegram](https://telegram.org/) how each sync went, and shows them all on its web page.
+Syncharr syncs subtitles with their video, as [Bazarr](https://github.com/morpheus65535/bazarr) asks after downloading them, using [ffsubsync](https://github.com/smacke/ffsubsync). It syncs one at a time, in the order asked, tells you on [Telegram](https://telegram.org/) how each sync went, or once a day how they all did, and shows them on its web page.
 
 ## How it works
 
@@ -12,6 +12,14 @@ Syncharr syncs subtitles with their video, as [Bazarr](https://github.com/morphe
    > ✅ **Synced** · pt-BR HI<br>
    > Night Shift (2026)<br>
    > 3.16 s earlier · against the video's subtitles · in 38 s
+
+   Or, if you'd rather, about all of them once a day, in a single silent message:
+
+   > 📝 **syncharr**: 9 synced, 1 failed<br>
+   > <br>
+   > ❌ Silent Film (1927) · pt · *No speech was found in the video's audio, to sync against*<br>
+   > ✅ Some Series (2026) S01E01–E08 · pt<br>
+   > ✅ Night Shift (2026) · pt-BR HI
 
 5. The web page lists every sync, newest first: how each went, the one running and how far it got, and what ffsubsync logged. A sync can be canceled, or run again.
 
@@ -85,7 +93,7 @@ Bazarr's log shows syncharr's reply for each download. When syncharr refuses a r
 
 The settings page sets:
 
-- **Telegram:** the bot token, the chat, and optionally a topic of it, where the reports go, and whether to only tell about the syncs that fail. **Send a test message** checks them. Without a token and a chat, nothing is told.
+- **Telegram:** the bot token, the chat, and optionally a topic of it, where the reports go, whether to only tell about the syncs that fail, and whether to tell about them in one silent summary a day, and at what time, rather than as each ends. A summary missed, as syncharr or Telegram was down, is sent once it can be. **Send a test message** checks them. Without a token and a chat, nothing is told.
 - **The address of the page**, which the reports link to.
 - **How far subtitles may be shifted**, either way: 60 seconds by default, as ffsubsync's.
 
@@ -93,7 +101,7 @@ They are kept in the database. Only how the container runs is set with environme
 
 | Variable        | Default        | What                                                                     |
 | --------------- | -------------- | ------------------------------------------------------------------------ |
-| `TZ`            | UTC            | The time zone of the times in the log.                                   |
+| `TZ`            | UTC            | The time zone of the daily summary, and of the times in the log.         |
 | `DATABASE_PATH` | `syncharr.db`  | The SQLite database. The image sets `/data/syncharr.db`.                 |
 | `LOG_LEVEL`     | `info`         | `debug`, `info`, `warn` or `error`.                                      |
 
@@ -140,8 +148,9 @@ The tests never run the real ffsubsync: a fake one, the test binary run again, p
 | `internal/job`        | What a sync is, what came of it, and how it is named for people                         |
 | `internal/queue`      | The queue that runs the syncs one at a time, and replaces the subtitles with the result |
 | `internal/ffsubsync`  | Runs ffsubsync, and reads what it reports to tell whether its result can be used         |
+| `internal/summary`    | When the daily summary is due, and which syncs it tells about                           |
 | `internal/store`      | SQLite record of the syncs, their logs, and the settings                                |
-| `internal/telegram`   | The Telegram reports                                                                    |
+| `internal/telegram`   | The Telegram reports, a sync's and a day's                                              |
 | `internal/server`     | The JSON API, and the web page itself                                                   |
 | `internal/settings`   | The settings of the web page: defaults, checks, and what they configure                 |
 | `internal/config`     | Configuration from environment variables, and the import of 1.x's                       |

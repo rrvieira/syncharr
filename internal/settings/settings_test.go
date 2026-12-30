@@ -30,6 +30,12 @@ func TestConfig(t *testing.T) {
 	if cfg.Telegram == nil || *cfg.Telegram != want || cfg.MaxOffset != 2*time.Minute {
 		t.Errorf("Config() = %+v, %+v", cfg, cfg.Telegram)
 	}
+
+	s.Telegram.DailySummary, s.Telegram.SummaryTime = true, "9:05"
+	want.SummaryAt = "09:05"
+	if cfg, err := s.Config(); err != nil || *cfg.Telegram != want {
+		t.Errorf("Config() with a daily summary = %+v, %v", cfg.Telegram, err)
+	}
 }
 
 func TestConfigProblems(t *testing.T) {
@@ -42,6 +48,8 @@ func TestConfigProblems(t *testing.T) {
 		{"chat without token", Settings{Telegram: Telegram{ChatID: "1"}, MaxOffsetSeconds: 60}, []string{"telegram.token"}},
 		{"topic alone", Settings{Telegram: Telegram{TopicID: "3"}, MaxOffsetSeconds: 60}, []string{"telegram.chatId"}},
 		{"bad values", Settings{Telegram: Telegram{Token: "t", ChatID: "me", TopicID: "-1", PageURL: "nas:6766"}, MaxOffsetSeconds: 1}, []string{"maxOffsetSeconds", "telegram.chatId", "telegram.pageUrl", "telegram.topicId"}},
+		{"summary without a time", Settings{Telegram: Telegram{Token: "t", ChatID: "1", DailySummary: true}, MaxOffsetSeconds: 60}, []string{"telegram.summaryTime"}},
+		{"summary at no time of day", Settings{Telegram: Telegram{Token: "t", ChatID: "1", DailySummary: true, SummaryTime: "25:00"}, MaxOffsetSeconds: 60}, []string{"telegram.summaryTime"}},
 		{"too far", Settings{MaxOffsetSeconds: 601}, []string{"maxOffsetSeconds"}},
 	}
 	for _, tt := range tests {
@@ -67,6 +75,15 @@ func TestUpdateKeepsTheToken(t *testing.T) {
 	}
 	if next.Telegram.Token != "secret" || next.Telegram.ChatID != "2" || next.MaxOffsetSeconds != 90 {
 		t.Errorf("Update() = %+v", next)
+	}
+
+	if next.Telegram.SummaryTime != "09:00" {
+		t.Errorf("Update() without a summary, nor a time for it = %+v, want the default time", next)
+	}
+
+	next, err = saved.Update(Settings{Telegram: Telegram{ChatID: "1", DailySummary: true, SummaryTime: "8:30"}, MaxOffsetSeconds: 60})
+	if err != nil || next.Telegram.SummaryTime != "08:30" {
+		t.Errorf("Update() with a summary at 8:30 = %+v, %v, want 08:30", next, err)
 	}
 
 	off, err := saved.Update(Settings{MaxOffsetSeconds: 60})

@@ -1,7 +1,7 @@
 // Command syncharr syncs subtitles with their video, as Bazarr asks after
 // downloading them, one at a time, with ffsubsync. It tells on Telegram how
-// each sync went, and serves the web page where the syncs are followed and
-// it is set up.
+// each sync went, or once a day how they all did, and serves the web page
+// where the syncs are followed and it is set up.
 package main
 
 import (
@@ -27,6 +27,7 @@ import (
 	"github.com/rrvieira/syncharr/internal/queue"
 	"github.com/rrvieira/syncharr/internal/server"
 	"github.com/rrvieira/syncharr/internal/store"
+	"github.com/rrvieira/syncharr/internal/summary"
 	"github.com/rrvieira/syncharr/web"
 )
 
@@ -111,11 +112,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, ln n
 
 	runner := ffsubsync.Runner{Path: tool}
 	q := queue.New(db, runner, logger)
+	daily := summary.New(db, logger)
 	l := &live{
-		store:  db,
-		queue:  q,
-		http:   &http.Client{Timeout: requestTimeout, Transport: transport},
-		logger: logger,
+		store:   db,
+		queue:   q,
+		summary: daily,
+		http:    &http.Client{Timeout: requestTimeout, Transport: transport},
+		logger:  logger,
 	}
 	if err := l.load(ctx, getenv); err != nil {
 		return err
@@ -150,6 +153,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, ln n
 	})
 	g.Go(func() error {
 		return q.Run(ctx)
+	})
+	g.Go(func() error {
+		return daily.Run(ctx)
 	})
 
 	if err := g.Wait(); !errors.Is(err, context.Canceled) {

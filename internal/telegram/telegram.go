@@ -1,5 +1,5 @@
 // Package telegram tells, through a bot, in a Telegram chat or a topic of
-// one, how each sync went.
+// one, how each sync went, or a summary of many.
 package telegram
 
 import (
@@ -97,7 +97,7 @@ func (c *Client) Notify(ctx context.Context, j job.Job) error {
 	if c.pageURL != "" {
 		b.WriteString("\n" + link(c.pageURL, "syncharr"))
 	}
-	return c.send(ctx, b.String())
+	return c.send(ctx, b.String(), false)
 }
 
 // SendTest sends a message telling that the reports arrive.
@@ -106,7 +106,7 @@ func (c *Client) SendTest(ctx context.Context) error {
 	if c.pageURL != "" {
 		msg += "\n" + link(c.pageURL, "Open syncharr")
 	}
-	return c.send(ctx, msg)
+	return c.send(ctx, msg, false)
 }
 
 // Shift tells how far subtitles were shifted: "3.16 s earlier", or "" for
@@ -142,9 +142,9 @@ func Duration(d time.Duration) string {
 	return fmt.Sprintf("%d h %d min", s/3600, s%3600/60)
 }
 
-// send sends an HTML message, waiting and trying again when Telegram reports
-// that too many messages were sent.
-func (c *Client) send(ctx context.Context, text string) error {
+// send sends an HTML message, without a sound if it is silent, waiting and
+// trying again when Telegram reports that too many messages were sent.
+func (c *Client) send(ctx context.Context, text string, silent bool) error {
 	msg := map[string]any{
 		"chat_id":              c.chatID,
 		"text":                 text,
@@ -153,6 +153,9 @@ func (c *Client) send(ctx context.Context, text string) error {
 	}
 	if c.topicID != 0 {
 		msg["message_thread_id"] = c.topicID
+	}
+	if silent {
+		msg["disable_notification"] = true
 	}
 	for attempt := 1; ; attempt++ {
 		err := c.call(ctx, "sendMessage", msg)

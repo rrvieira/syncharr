@@ -58,7 +58,8 @@ func TestImportSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := settings.Settings{Telegram: settings.Telegram{Token: "123:abc", ChatID: "395669"}, MaxOffsetSeconds: 120}
+	want := settings.Defaults()
+	want.Telegram.Token, want.Telegram.ChatID, want.MaxOffsetSeconds = "123:abc", "395669", 120
 	if s != want {
 		t.Errorf("ImportSettings() = %+v, want %+v", s, want)
 	}
