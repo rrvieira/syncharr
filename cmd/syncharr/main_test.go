@@ -18,6 +18,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/rrvieira/syncharr/internal/ffsubsync"
 	"github.com/rrvieira/syncharr/internal/ffsubsync/ffsubsynctest"
 	"github.com/rrvieira/syncharr/internal/store"
 	"github.com/rrvieira/syncharr/internal/summary"
@@ -105,7 +106,7 @@ func start(t *testing.T, env map[string]string) *app {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() {
-		done <- run(ctx, func(name string) string { return env[name] }, a.log, ln, a.telegram, assets, os.Args[0])
+		done <- run(ctx, func(name string) string { return env[name] }, a.log, ln, a.telegram, assets, ffsubsync.Runner{Path: os.Args[0]})
 	}()
 	var once sync.Once
 	a.stop = func() {

@@ -1,0 +1,22 @@
+{
+    "programs": [
+
+    ],
+    "stream_groups": [
+
+    ],
+    "streams": [
+        {
+            "codec_name": "subrip",
+            "disposition": {
+                "forced": 1
+            },
+            "tags": {
+                "language": "eng",
+                "title": "Forced SRT",
+                "ENCODER": "Lavc63.24.100 srt",
+                "DURATION": "00:01:02.967000000"
+            }
+        }
+    ]
+}

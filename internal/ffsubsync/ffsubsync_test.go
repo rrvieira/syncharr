@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 // fake returns a Runner of the fake ffsubsync.
 func fake(t *testing.T) Runner {
 	t.Setenv(ffsubsynctest.Env())
-	return Runner{Path: os.Args[0]}
+	return Runner{Path: os.Args[0], Probe: os.Args[0]}
 }
 
 // media writes subtitles and a video playing scenario to a temp dir, and
@@ -53,6 +53,7 @@ func TestSync(t *testing.T) {
 		{ffsubsynctest.Embedded, job.Result{Reference: job.EmbeddedSubtitles, Offset: -3160 * time.Millisecond, Scale: 1, Score: 7226}, ""},
 		{ffsubsynctest.Audio, job.Result{Reference: job.Audio, Offset: -3140 * time.Millisecond, Scale: 0.999, Score: 6648}, ""},
 		{ffsubsynctest.InSync, job.Result{Reference: job.EmbeddedSubtitles, Offset: 0, Scale: 1, Score: 7250}, ""},
+		{ffsubsynctest.Forced, job.Result{Reference: job.Audio, Offset: -3170 * time.Millisecond, Scale: 1, Score: 29753}, ""},
 		{ffsubsynctest.NoSpeech, job.Result{}, "no speech was found in the video's audio"},
 		{ffsubsynctest.NoAudio, job.Result{}, "ffsubsync failed: Unable to detect speech. Perhaps try specifying a different stream / track, or a different vad."},
 		{ffsubsynctest.Empty, job.Result{}, "no subtitles could be read from the file"},
@@ -76,6 +77,9 @@ func TestSync(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("Sync() = %+v, want %+v", got, tt.want)
 			}
+			if got, want := strings.Contains(log, "syncing against its audio"), tt.scenario == ffsubsynctest.Forced; got != want {
+				t.Errorf("log tells the video's subtitles were left out: %t, want %t:\n%s", got, want, log)
+			}
 			if !strings.Contains(log, "extracting speech segments from reference") {
 				t.Errorf("log lacks the first message:\n%s", log)
 			}
@@ -92,6 +96,48 @@ func TestSync(t *testing.T) {
 // richSource matches the source of a message, which rich writes at the end
 // of a line.
 var richSource = regexp.MustCompile(`(?m)\.py:\d+$`)
+
+func TestAllPartial(t *testing.T) {
+	const (
+		forced     = `{"codec_name": "subrip", "disposition": {"forced": 1}, "tags": {"language": "eng"}}`
+		titled     = `{"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"title": "Forced SRT"}}`
+		few        = `{"codec_name": "ass", "disposition": {"forced": 0}, "tags": {"title": "Signs", "NUMBER_OF_FRAMES": "7"}}`
+		fewOld     = `{"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"NUMBER_OF_FRAMES-eng": "7"}}`
+		fewMP4     = `{"codec_name": "mov_text", "nb_frames": "9", "disposition": {"forced": 0}}`
+		whole      = `{"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"NUMBER_OF_FRAMES": "1632"}}`
+		uncounted  = `{"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"language": "eng"}}`
+		inPictures = `{"codec_name": "hdmv_pgs_subtitle", "disposition": {"forced": 0}, "tags": {"NUMBER_OF_FRAMES": "2678"}}`
+	)
+	tests := []struct {
+		name    string
+		streams []string
+		want    bool
+	}{
+		{"none", nil, false},
+		{"pictures only", []string{inPictures}, false},
+		{"forced", []string{forced}, true},
+		{"forced by its title", []string{titled}, true},
+		{"a few lines", []string{few}, true},
+		{"a few lines, by an older mkvmerge", []string{fewOld}, true},
+		{"a few lines, in an MP4", []string{fewMP4}, true},
+		{"forced, and the whole in pictures", []string{forced, inPictures}, true},
+		{"several, all partial", []string{forced, few}, true},
+		{"forced and whole", []string{forced, whole}, false},
+		{"whole", []string{whole}, false},
+		{"not known how many lines", []string{uncounted}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := allPartial([]byte(`{"streams": [` + strings.Join(tt.streams, ",") + `]}`))
+			if err != nil || got != tt.want {
+				t.Errorf("allPartial() = %t, %v, want %t", got, err, tt.want)
+			}
+		})
+	}
+	if _, err := allPartial([]byte("not JSON")); err == nil {
+		t.Error("allPartial() takes what isn't JSON")
+	}
+}
 
 func TestSyncFollowsTheAudio(t *testing.T) {
 	r := fake(t)

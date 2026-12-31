@@ -1,6 +1,6 @@
-// Package ffsubsynctest fakes ffsubsync in tests: the test binary, run
-// again with Env, plays what the real ffsubsync did in a case recorded in
-// internal/ffsubsync/testdata. A test package uses it from its TestMain:
+// Package ffsubsynctest fakes ffsubsync, and ffprobe, in tests: the test
+// binary, run again with Env, plays what the real ones did in a case recorded
+// in internal/ffsubsync/testdata. A test package uses it from its TestMain:
 //
 //	func TestMain(m *testing.M) {
 //		ffsubsynctest.Main()
@@ -35,6 +35,10 @@ const (
 	NoAudio = "no-audio"
 	// Empty wrote an empty file, as the subtitles had no lines.
 	Empty = "empty"
+	// Forced synced them against the audio, as it was told to, since the
+	// video's only subtitles in text are forced ones. ffprobe tells only of
+	// this case's video: it can't read the others.
+	Forced = "forced"
 	// Slow writes the start of a log, then hangs until killed.
 	Slow = "slow"
 )
@@ -65,6 +69,9 @@ func run(testdata string, args []string) int {
 		fmt.Println("ffsubsync 0.5.1")
 		return 0
 	}
+	if len(args) > 0 && args[0] == "-v" {
+		return probe(testdata, args[len(args)-1])
+	}
 	if len(args) < 5 || args[1] != "-i" || args[3] != "-o" {
 		fmt.Fprintf(os.Stderr, "fake ffsubsync: unexpected arguments %q\n", args)
 		return 2
@@ -72,10 +79,14 @@ func run(testdata string, args []string) int {
 	video, subtitles, output := args[0], args[2], args[4]
 
 	scenario := Embedded
-	for _, s := range []string{Embedded, Audio, InSync, NoSpeech, NoAudio, Empty, Slow} {
+	for _, s := range []string{Embedded, Audio, InSync, NoSpeech, NoAudio, Empty, Forced, Slow} {
 		if strings.Contains(filepath.Base(video), "["+s+"]") {
 			scenario = s
 		}
+	}
+	if scenario == Forced && !strings.HasSuffix(strings.Join(args, " "), " --vad webrtc") {
+		fmt.Fprintf(os.Stderr, "fake ffsubsync: not told to sync against the audio: %q\n", args)
+		return 2
 	}
 	logName := scenario
 	if scenario == Slow {
@@ -106,6 +117,21 @@ func run(testdata string, args []string) int {
 		return 1
 	}
 	return write(output, append([]byte(Synced), in...))
+}
+
+// probe plays ffprobe.
+func probe(testdata, video string) int {
+	if !strings.Contains(filepath.Base(video), "["+Forced+"]") {
+		fmt.Fprintf(os.Stderr, "%s: Invalid data found when processing input\n", video)
+		return 1
+	}
+	out, err := os.ReadFile(filepath.Join(testdata, Forced+".json"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	fmt.Print(string(out))
+	return 0
 }
 
 func write(name string, data []byte) int {

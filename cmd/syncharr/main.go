@@ -63,7 +63,7 @@ func listenAndRun(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return run(ctx, os.Getenv, os.Stdout, ln, http.DefaultTransport, web.Assets(), "ffsubsync")
+	return run(ctx, os.Getenv, os.Stdout, ln, http.DefaultTransport, web.Assets(), ffsubsync.Runner{Path: "ffsubsync", Probe: "ffprobe"})
 }
 
 // probe asks the syncharr running on this host for its health and returns
@@ -85,8 +85,8 @@ func probe() int {
 // run runs syncharr until ctx is done. It reads its configuration with
 // getenv, logs to stdout, serves on ln, which it closes, the web UI in
 // assets, sends every outgoing request through transport, and syncs with
-// the ffsubsync executable at tool.
-func run(ctx context.Context, getenv func(string) string, stdout io.Writer, ln net.Listener, transport http.RoundTripper, assets fs.FS, tool string) error {
+// runner.
+func run(ctx context.Context, getenv func(string) string, stdout io.Writer, ln net.Listener, transport http.RoundTripper, assets fs.FS, runner ffsubsync.Runner) error {
 	defer ln.Close()
 
 	cfg, err := config.Load(getenv)
@@ -110,7 +110,6 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, ln n
 		}
 	}()
 
-	runner := ffsubsync.Runner{Path: tool}
 	q := queue.New(db, runner, logger)
 	daily := summary.New(db, logger)
 	l := &live{

@@ -5,7 +5,7 @@ Syncharr syncs subtitles with their video, as [Bazarr](https://github.com/morphe
 ## How it works
 
 1. Bazarr downloads subtitles, then runs its post-processing command, which asks syncharr to sync them with their video.
-2. Syncharr queues the request, and syncs one subtitle file at a time with ffsubsync: against a text subtitle stream of the video when it has one, which gives the most exact timing, or else against the speech in its audio.
+2. Syncharr queues the request, and syncs one subtitle file at a time with ffsubsync: against a text subtitle stream of the video when it has one with all the lines, which gives the most exact timing, or else against the speech in its audio. Forced subtitles, with only a handful of lines, don't count: nothing would fit them.
 3. When ffsubsync finds a timing it can vouch for, the synced subtitles replace the downloaded ones. When it can't, or the subtitles were in sync already, they are left as they are.
 4. Telegram is told how it went:
 

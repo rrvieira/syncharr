@@ -45,6 +45,10 @@ type Runner struct {
 	// Path is the ffsubsync executable, looked up in PATH unless it has a
 	// slash.
 	Path string
+	// Probe is the ffprobe executable, which comes with the ffmpeg that
+	// ffsubsync runs, looked up as Path is. Without one, ffsubsync syncs
+	// against any subtitles in text that a video has.
+	Probe string
 }
 
 // Request is what to sync.
@@ -64,7 +68,7 @@ type Phase string
 const (
 	Starting Phase = "starting"
 	// ReadingSubtitles is reading the text subtitle streams of the video,
-	// which ffsubsync syncs against when there are any.
+	// which ffsubsync syncs against when there are any with all its lines.
 	ReadingSubtitles Phase = "subtitles"
 	// ReadingAudio is finding the speech in the video's audio.
 	ReadingAudio Phase = "audio"
@@ -107,12 +111,29 @@ func (r Runner) Sync(ctx context.Context, req Request, progress func(Progress)) 
 	if progress == nil {
 		progress = func(Progress) {}
 	}
-	cmd := exec.CommandContext(ctx, r.Path,
+	rep := newReport(progress)
+	args := []string{
 		req.Video,
 		"-i", req.Subtitles,
 		"-o", req.Output,
-		"--max-offset-seconds", strconv.Itoa(int(req.MaxOffset/time.Second)),
-	)
+		"--max-offset-seconds", strconv.Itoa(int(req.MaxOffset / time.Second)),
+	}
+	if r.Probe != "" {
+		partial, err := r.onlyPartial(ctx, req.Video)
+		switch {
+		case ctx.Err() != nil:
+			return job.Result{}, "", ctx.Err()
+		case err != nil:
+			// ffsubsync reads the video too, and tells better what is wrong.
+			rep.log.add("the video's subtitles can't be listed: " + err.Error())
+		case partial:
+			rep.log.add("the video's only subtitles in text are forced ones, or a few lines: syncing against its audio")
+			// ffsubsync's default, but for looking for subtitles first.
+			args = append(args, "--vad", "webrtc")
+			rep.setPhase(ReadingAudio, -1)
+		}
+	}
+	cmd := exec.CommandContext(ctx, r.Path, args...)
 	cmd.Env = append(os.Environ(), "COLUMNS="+strconv.Itoa(columns), "PYTHONUNBUFFERED=1")
 	// ffsubsync runs ffmpeg: in a process group of their own, both are
 	// killed when ctx is done.
@@ -133,7 +154,6 @@ func (r Runner) Sync(ctx context.Context, req Request, progress func(Progress)) 
 		}
 		return job.Result{}, "", fmt.Errorf("starting ffsubsync: %w", err)
 	}
-	rep := newReport(progress)
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
 	sc.Split(scanLines)
